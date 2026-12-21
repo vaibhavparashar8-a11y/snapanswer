@@ -1,0 +1,49 @@
+name: build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Latest stable Flutter (checked 2026-12-21). Keep in sync with
+  # scripts/cloud_session_setup.sh and setup_dev_machine.ps1.
+  FLUTTER_VERSION: '3.50.3'
+  # Gradle 9.5 / AGP 9.3 need JDK 17+.
+  JAVA_VERSION: '17'
+  NODE_VERSION: '22'
+
+jobs:
+  test:
+    name: Analyze & test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Cloud Functions tests
+        working-directory: functions
+        run: |
+          npm ci
+          node --test

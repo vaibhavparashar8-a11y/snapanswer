@@ -1,0 +1,13 @@
+{
+  "name": "snapanswer-functions",
+  "private": true,
+  "description": "SnapAnswer Cloud Functions (answerQuestion).",
+  "main": "index.js",
+  "engines": {
+    "node": "22"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "dependencies": {}
+}
