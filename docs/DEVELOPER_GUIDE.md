@@ -13,7 +13,7 @@ SnapAnswer is a private, single-user Android app:
 2. **On-device OCR** — ML Kit Latin text recognition, rotation-corrected,
    layout rebuilt so the text reads like the page. ✅
 3. **Auto-select** — blocks that look like the question + options are
-   pre-ticked; tick boxes + editable text to correct. 🚧 (PR 3)
+   pre-ticked; tick boxes + editable text to correct. ✅
 4. **Ask AI** — selected text → Cloud Function `answerQuestion` → Gemini
    (Pro / Flash) → answer sheet with Copy. 🚧 (PR 4)
 5. **History** — last 50 Q&A pairs, copy/delete. 🚧 (PR 5)
@@ -104,8 +104,9 @@ Not used. History is stored only on the device.
 | `LogService` | `lib/services/log_service.dart` | in-memory ring buffer (200) + `dart:developer` log; `testMode` silences output |
 | `SnapAnswerApp` | `lib/app.dart` | root widget |
 | `CameraScreen` | `lib/screens/camera/` (`camera_screen.dart` + part `camera_controls.dart`) | preview (cover-fit), shutter, torch toggle, gallery; releases the camera when the app is backgrounded; specific errors for denied permission / no camera |
-| `ResultScreen` | `lib/screens/result/result_screen.dart` | renders `ScanController`: "Reading text…", error with Retake / Try again, editable monospace text |
-| `ScanController` | `lib/controllers/scan_controller.dart` | idle → scanning → done/error; never throws; safe after dispose |
+| `ResultScreen` | `lib/screens/result/result_screen.dart` | renders `ScanController`: "Reading text…", error with Retake / Try again, one tick box per block, editable "Question to send" field (rebuilt from ticked blocks on every tick change; manual edits kept until then) |
+| `ScanController` | `lib/controllers/scan_controller.dart` | idle → scanning → done/error; never throws; safe after dispose; `selected` (pre-filled by the relevance guess), `toggleBlock`, `selectedText` |
+| `relevance.dart` | `lib/utils/relevance.dart` | pure guess of question + option blocks; `selectedText` |
 | `OcrRepository` / `MlKitOcrRepository` | `lib/repositories/ocr_repository.dart` | image path → `OcrLayout` |
 | `OcrService` | `lib/services/ocr_service.dart` | ML Kit Latin recogniser → `OcrBlock`s; seams `testBlocks`, `testError` |
 | `ImagePickerService` | `lib/services/image_picker_service.dart` | system photo picker (`useAndroidPhotoPicker = true` at startup); seam `testPickedPath` (`''` = cancelled) |
@@ -130,6 +131,20 @@ Not used. History is stored only on the device.
    blank line.
 7. **Blocks**: each ML Kit block is laid out the same way with its own left
    edge as origin; blocks sorted top → bottom, then left → right.
+
+### Relevance guess (`lib/utils/relevance.dart`)
+
+1. **Anchor** = block with the most non-space characters (the question).
+2. **Grow** repeatedly: add any block that is
+   - in the same column: ≥ 50 % of its width lies inside the selection's
+     horizontal span (options indented under a wide question qualify,
+     a sidebar does not);
+   - similar line height: within ±35 % of the anchor's (headings, footnotes,
+     page numbers stay out);
+   - close: vertical gap ≤ 2.5 × anchor line height.
+3. Ticked blocks are joined in reading order, one per line.
+
+Tuning constants: `minColumnOverlap`, `lineHeightTolerance`, `maxGapLines`.
 | `validateQuestionText` | `functions/answer_question.js` | trims; rejects non-string, empty, > 8000 chars |
 
 ## 6. Data flows
@@ -140,7 +155,8 @@ Photo → text (✅):
 CameraScreen shutter ─► CameraController.takePicture ─► path ─┐
 CameraScreen gallery ─► ImagePickerService (photo picker) ────┴─► ResultScreen(path)
   ResultScreen ─► ScanController.scan ─► MlKitOcrRepository
-     ─► OcrService.recognize (ML Kit) ─► buildLayout (pure) ─► OcrLayout ─► TextField
+     ─► OcrService.recognize (ML Kit) ─► buildLayout (pure) ─► OcrLayout
+     ─► guessRelevantBlocks (pure) ─► tick boxes ─► selectedText ─► editable field
 ```
 
 Planned end-to-end flow (filled in as each PR lands):
@@ -160,6 +176,7 @@ shutter / gallery → image file → OCR service (ML Kit) → layout util
 | Analyzer says `package:flutter/material.dart` is deprecated | Flutter ≥ 3.47 moved Material to `material_ui` | import `package:material_ui/material_ui.dart` |
 | Camera screen says "Camera permission is off" | permission denied (or "don't ask again") | Settings → Apps → SnapAnswer → Permissions → Camera → Allow, then tap Try again |
 | Text comes out in the wrong order / sideways | ML Kit returned corners that are not text-relative, or the page has several orientations | check `OcrLayout.angleDegrees`; add a regression test in `test/utils/ocr_layout_test.dart` with the offending corners |
+| Wrong blocks pre-ticked | photo has an unusual layout (e.g. options much smaller than the question) | one tap on the tick boxes fixes it; if it happens often, add the case to `test/utils/relevance_test.dart` and tune the constants |
 | Columns look ragged | proportional font: char width is a median estimate | text is shown in monospace (`AppTheme.ocrText`); spacing is approximate by design |
 | `minifyReleaseWithR8` fails: `Missing class com.google.mlkit.vision.text.korean…` | ML Kit plugin references optional non-Latin recognisers we don't bundle | keep the `-dontwarn` rules in `android/app/proguard-rules.pro` |
 | Release APK installs but is signed with debug keys | `android/key.properties` missing | create it (section 8); `build_release.ps1` refuses to build without it |
@@ -186,20 +203,22 @@ Run everything: `flutter analyze && flutter test && (cd functions && node --test
 ```
 test/
   app_test.dart                         app boots to the camera screen
-  controllers/scan_controller_test.dart success, no text, exception + retry, dispose race
+  controllers/scan_controller_test.dart success, no text, exception + retry, dispose race, tick/untick
   fakes/fake_camera_platform.dart       in-memory CameraPlatform
   fakes/fake_ocr.dart                   synthetic pages, rotated by any angle
   repositories/ocr_repository_test.dart sideways ML Kit blocks → upright text
   screens/camera/camera_screen_test.dart preview, shutter → text, torch, permission denied, no camera, gallery pick/cancel
+  screens/result/result_screen_test.dart pre-ticked guess, one-tap fix, editable text, OCR error + retry
   services/log_service_test.dart        entries, ring-buffer cap
   theme/app_theme_test.dart             M3, brightness, dynamic colour, predictive back
+  utils/relevance_test.dart             exam page, sideways page, side-by-side options, far block, empty
   utils/ocr_layout_test.dart            angle (0/±90/180/tilt/stray/wrap), rows, indents, columns, paragraphs, blocks
   utils/user_messages_test.dart         camera error mapping
 functions/test/
   answer_question.test.js          input validation, 8000-char limit
 ```
 
-**Count:** 35 Flutter tests, 3 Cloud Functions tests.
+**Count:** 46 Flutter tests, 3 Cloud Functions tests.
 
 ### Seams (how tests avoid device/network)
 

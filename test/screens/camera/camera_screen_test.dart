@@ -44,7 +44,7 @@ void main() {
 
     expect(camera.picturesTaken, 1);
     expect(find.byType(ResultScreen), findsOneWidget);
-    expect(find.text('What is 2 + 2?'), findsOneWidget);
+    expect(find.text('What is 2 + 2?'), findsWidgets);
   });
 
   testWidgets('flash button toggles the torch on and off', (tester) async {

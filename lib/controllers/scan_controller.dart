@@ -3,6 +3,8 @@ import 'package:flutter/foundation.dart';
 import '../models/ocr_models.dart';
 import '../repositories/ocr_repository.dart';
 import '../services/log_service.dart';
+import '../utils/relevance.dart' as relevance;
+import '../utils/relevance.dart' show guessRelevantBlocks;
 import '../utils/user_messages.dart';
 
 enum ScanStatus { idle, scanning, done, error }
@@ -17,6 +19,7 @@ class ScanController extends ChangeNotifier {
   OcrLayout _layout = OcrLayout.empty;
   String? _errorMessage;
   String? _imagePath;
+  Set<int> _selected = <int>{};
   bool _disposed = false;
 
   ScanStatus get status => _status;
@@ -24,17 +27,32 @@ class ScanController extends ChangeNotifier {
   String? get errorMessage => _errorMessage;
   String? get imagePath => _imagePath;
 
+  /// Indexes of [OcrLayout.blocks] currently ticked.
+  Set<int> get selected => Set<int>.unmodifiable(_selected);
+
+  /// Text of the ticked blocks, in reading order.
+  String get selectedText => relevance.selectedText(_layout.blocks, _selected);
+
+  /// Ticks or unticks block [index].
+  void toggleBlock(int index) {
+    if (index < 0 || index >= _layout.blocks.length) return;
+    if (!_selected.remove(index)) _selected.add(index);
+    _notify();
+  }
+
   /// Runs OCR on [imagePath]. Never throws: failures become [ScanStatus.error]
   /// with a user-facing [errorMessage].
   Future<void> scan(String imagePath) async {
     _imagePath = imagePath;
     _status = ScanStatus.scanning;
     _errorMessage = null;
+    _selected = <int>{};
     _notify();
     try {
       final layout = await _repository.scan(imagePath);
       if (_disposed) return;
       _layout = layout;
+      _selected = guessRelevantBlocks(layout.blocks);
       if (layout.isEmpty) {
         _status = ScanStatus.error;
         _errorMessage = UserMessages.noTextFound;

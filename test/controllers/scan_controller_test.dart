@@ -67,4 +67,27 @@ void main() {
     c.dispose();
     await future; // must not throw "used after dispose"
   });
+
+  test('pre-ticks the guessed blocks and toggles update the text', () async {
+    final page = buildLayout([
+      fakeBlock(const [PageLine('HEADER', col: 0, row: 0, height: 34)]),
+      fakeBlock(const [
+        PageLine('Which is the largest planet here?', col: 0, row: 2),
+      ]),
+      fakeBlock(const [PageLine('A) Jupiter', col: 2, row: 3)]),
+    ]);
+    final c = ScanController(repository: _FakeRepo(page));
+    await c.scan('/x.jpg');
+    expect(c.selected, {1, 2});
+    expect(c.selectedText, 'Which is the largest planet here?\nA) Jupiter');
+
+    var notified = 0;
+    c.addListener(() => notified++);
+    c.toggleBlock(0);
+    expect(c.selectedText, startsWith('HEADER'));
+    c.toggleBlock(2);
+    expect(c.selected, {0, 1});
+    c.toggleBlock(99); // out of range: ignored
+    expect(notified, 2);
+  });
 }
