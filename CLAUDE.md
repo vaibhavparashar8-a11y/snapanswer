@@ -5,7 +5,7 @@ Gemini answer via a Firebase Cloud Function. Package id `com.snapanswer.app`.
 Deep reference: `docs/DEVELOPER_GUIDE.md` (update it in the same PR as any
 behaviour change).
 
-**Current test count:** 6 Flutter tests, 3 Cloud Functions tests.
+**Current test count:** 35 Flutter tests, 3 Cloud Functions tests.
 Update these numbers whenever tests are added or removed.
 
 ## Pinned versions

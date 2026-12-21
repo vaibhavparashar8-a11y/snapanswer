@@ -9,9 +9,9 @@ Status legend: ✅ done · 🚧 planned (PR number in brackets).
 
 SnapAnswer is a private, single-user Android app:
 
-1. **Camera** — live preview, shutter, flash, pick from gallery. 🚧 (PR 2)
+1. **Camera** — live preview, shutter, flash (torch), pick from gallery via the Android photo picker. ✅
 2. **On-device OCR** — ML Kit Latin text recognition, rotation-corrected,
-   layout rebuilt so the text reads like the page. 🚧 (PR 2)
+   layout rebuilt so the text reads like the page. ✅
 3. **Auto-select** — blocks that look like the question + options are
    pre-ticked; tick boxes + editable text to correct. 🚧 (PR 3)
 4. **Ask AI** — selected text → Cloud Function `answerQuestion` → Gemini
@@ -32,6 +32,13 @@ asset `SnapAnswer.apk`). 🚧 (PR 6)
 | Java (JDK) | 17 | Gradle 9.5 / AGP 9.3.1 need 17+ |
 | Android compileSdk / targetSdk | 37 | Android 17, newest stable; 38 is beta |
 | Android minSdk | 26 | |
+
+### Android permissions
+
+| Permission | Why |
+|---|---|
+| `CAMERA` | requested at runtime by the camera plugin on first start |
+| _no storage/media permission_ | gallery uses the system photo picker; `RECORD_AUDIO`, `WRITE/READ_EXTERNAL_STORAGE`, `READ_MEDIA_IMAGES` are stripped with `tools:node="remove"` |
 | Node.js | 22 | Cloud Functions runtime |
 | Firebase CLI | 16.x | only for deploying functions |
 
@@ -74,6 +81,17 @@ App entry: `lib/main.dart` (edge-to-edge) → `lib/app.dart`
 |---|---|---|
 | _(none yet)_ | | history and model choice arrive in PR 4–5 |
 
+### OCR data model (`lib/models/ocr_models.dart`)
+
+| Type | Meaning |
+|---|---|
+| `OcrPoint` | x/y in image pixels |
+| `OcrLine` | text + 4 corners in **text-relative** order TL, TR, BR, BL |
+| `OcrBlock` | ML Kit block = list of lines |
+| `UprightBox` / `UprightLine` | axis-aligned box after rotation correction |
+| `LaidOutBlock` | block text with layout rebuilt, box, median line height, row count, reading-order index |
+| `OcrLayout` | page text + blocks + corrected angle |
+
 ### Firestore
 
 Not used. History is stored only on the device.
@@ -85,10 +103,45 @@ Not used. History is stored only on the device.
 | `AppTheme` | `lib/theme/app_theme.dart` | colours, radii, spacing, text styles; light/dark from dynamic colour or seed; predictive-back transitions |
 | `LogService` | `lib/services/log_service.dart` | in-memory ring buffer (200) + `dart:developer` log; `testMode` silences output |
 | `SnapAnswerApp` | `lib/app.dart` | root widget |
-| `HomeScreen` | `lib/screens/home_screen.dart` | placeholder until the camera screen (PR 2) |
+| `CameraScreen` | `lib/screens/camera/` (`camera_screen.dart` + part `camera_controls.dart`) | preview (cover-fit), shutter, torch toggle, gallery; releases the camera when the app is backgrounded; specific errors for denied permission / no camera |
+| `ResultScreen` | `lib/screens/result/result_screen.dart` | renders `ScanController`: "Reading text…", error with Retake / Try again, editable monospace text |
+| `ScanController` | `lib/controllers/scan_controller.dart` | idle → scanning → done/error; never throws; safe after dispose |
+| `OcrRepository` / `MlKitOcrRepository` | `lib/repositories/ocr_repository.dart` | image path → `OcrLayout` |
+| `OcrService` | `lib/services/ocr_service.dart` | ML Kit Latin recogniser → `OcrBlock`s; seams `testBlocks`, `testError` |
+| `ImagePickerService` | `lib/services/image_picker_service.dart` | system photo picker (`useAndroidPhotoPicker = true` at startup); seam `testPickedPath` (`''` = cancelled) |
+| `ocr_layout.dart` | `lib/utils/ocr_layout.dart` | pure layout: see below |
+| `UserMessages`, `cameraErrorMessage` | `lib/utils/user_messages.dart` | user-facing texts, camera error-code mapping |
+
+### OCR layout algorithm (`lib/utils/ocr_layout.dart`)
+
+1. **Angle per line** = direction of the top edge, corner 0 → corner 1
+   (`atan2`, image coords, y down).
+2. **Dominant angle**: every line votes with weight = top-edge length; the
+   angle with the most weight within ±15° wins; the winners are averaged
+   (circular mean, so 179° and −179° average to 180°). Tilts under 0.5° snap
+   to 0. A stray sideways page number cannot tilt the page.
+3. **Rotate upright**: every corner rotated by −angle; axis-aligned box.
+4. **Rows**: lines whose vertical centres differ by < 0.5 × median line
+   height share a row; each row sorted left → right.
+5. **Columns / indents**: one space ≈ median character width (line width ÷
+   characters). Each line goes to column `round((left − origin) / charWidth)`
+   (at least one space after the previous text, gap capped at 40 spaces).
+6. **Paragraphs**: a gap between rows > 0.75 × median line height inserts a
+   blank line.
+7. **Blocks**: each ML Kit block is laid out the same way with its own left
+   edge as origin; blocks sorted top → bottom, then left → right.
 | `validateQuestionText` | `functions/answer_question.js` | trims; rejects non-string, empty, > 8000 chars |
 
 ## 6. Data flows
+
+Photo → text (✅):
+
+```
+CameraScreen shutter ─► CameraController.takePicture ─► path ─┐
+CameraScreen gallery ─► ImagePickerService (photo picker) ────┴─► ResultScreen(path)
+  ResultScreen ─► ScanController.scan ─► MlKitOcrRepository
+     ─► OcrService.recognize (ML Kit) ─► buildLayout (pure) ─► OcrLayout ─► TextField
+```
 
 Planned end-to-end flow (filled in as each PR lands):
 
@@ -105,6 +158,10 @@ shutter / gallery → image file → OCR service (ML Kit) → layout util
 |---|---|---|
 | `Woah! You appear to be trying to run flutter as root` | cloud containers run as root | harmless warning |
 | Analyzer says `package:flutter/material.dart` is deprecated | Flutter ≥ 3.47 moved Material to `material_ui` | import `package:material_ui/material_ui.dart` |
+| Camera screen says "Camera permission is off" | permission denied (or "don't ask again") | Settings → Apps → SnapAnswer → Permissions → Camera → Allow, then tap Try again |
+| Text comes out in the wrong order / sideways | ML Kit returned corners that are not text-relative, or the page has several orientations | check `OcrLayout.angleDegrees`; add a regression test in `test/utils/ocr_layout_test.dart` with the offending corners |
+| Columns look ragged | proportional font: char width is a median estimate | text is shown in monospace (`AppTheme.ocrText`); spacing is approximate by design |
+| `minifyReleaseWithR8` fails: `Missing class com.google.mlkit.vision.text.korean…` | ML Kit plugin references optional non-Latin recognisers we don't bundle | keep the `-dontwarn` rules in `android/app/proguard-rules.pro` |
 | Release APK installs but is signed with debug keys | `android/key.properties` missing | create it (section 8); `build_release.ps1` refuses to build without it |
 
 ## 8. Release
@@ -128,22 +185,30 @@ Run everything: `flutter analyze && flutter test && (cd functions && node --test
 
 ```
 test/
-  app_test.dart                    app boots to home screen
-  services/log_service_test.dart   entries, ring-buffer cap
-  theme/app_theme_test.dart        M3, brightness, dynamic colour, predictive back
+  app_test.dart                         app boots to the camera screen
+  controllers/scan_controller_test.dart success, no text, exception + retry, dispose race
+  fakes/fake_camera_platform.dart       in-memory CameraPlatform
+  fakes/fake_ocr.dart                   synthetic pages, rotated by any angle
+  repositories/ocr_repository_test.dart sideways ML Kit blocks → upright text
+  screens/camera/camera_screen_test.dart preview, shutter → text, torch, permission denied, no camera, gallery pick/cancel
+  services/log_service_test.dart        entries, ring-buffer cap
+  theme/app_theme_test.dart             M3, brightness, dynamic colour, predictive back
+  utils/ocr_layout_test.dart            angle (0/±90/180/tilt/stray/wrap), rows, indents, columns, paragraphs, blocks
+  utils/user_messages_test.dart         camera error mapping
 functions/test/
   answer_question.test.js          input validation, 8000-char limit
 ```
 
-**Count:** 6 Flutter tests, 3 Cloud Functions tests.
+**Count:** 35 Flutter tests, 3 Cloud Functions tests.
 
 ### Seams (how tests avoid device/network)
 
 | Seam | Used by | Fake |
 |---|---|---|
 | `LogService.testMode` | all tests | silences console output |
-| _camera platform_ | PR 2 | fake `CameraPlatform` |
-| _OCR results_ | PR 2 | `testBlocks` |
+| `CameraPlatform.instance` | camera screen, app | `FakeCameraPlatform` |
+| `OcrService.testBlocks` / `testError` | OCR | `fakeBlock(...)` synthetic pages |
+| `ImagePickerService.testPickedPath` | gallery | path, or `''` for cancel |
 | _AI answers_ | PR 4 | `askOverride` |
 
 ## 10. Security

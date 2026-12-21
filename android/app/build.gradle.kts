@@ -46,6 +46,10 @@ android {
 
     buildTypes {
         release {
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             // Without key.properties (e.g. a fresh clone) fall back to debug keys so
             // `flutter run --release` still works. CI always provides key.properties.
             signingConfig = if (keystorePropertiesFile.exists()) {
